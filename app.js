@@ -106,8 +106,41 @@ async function loadMarine() {
   }
 }
 
+// ---------- BOAT LOCATION (from ferry-status-worker) ----------
+const STATUS_API = 'https://ferry-status-worker.cosmicwombat.workers.dev';
+
+async function loadBoatStatus() {
+  const el = document.getElementById('boat-status');
+  if (!el) return;
+  try {
+    const r = await fetch(STATUS_API + '/status');
+    const d = await r.json();
+    const map = {
+      lummi:      { label: 'At Lummi Island',     cls: 'text-safe-green' },
+      gooseberry: { label: 'At Gooseberry Point',  cls: 'text-safe-green' },
+      crossing:   { label: 'Crossing',             cls: 'text-chief-gold' },
+      unknown:    { label: 'Determining\u2026',   cls: 'text-gray-500' },
+    };
+    const info = map[d.location] || map.unknown;
+    let when = '';
+    if (d.updated) {
+      const mins = Math.round((Date.now() - d.updated) / 60000);
+      when = mins <= 1 ? 'just now' : mins + ' min ago';
+    }
+    el.innerHTML = `
+      <div class="text-xs uppercase tracking-wider text-chief-gold font-bold">Ferry Location</div>
+      <div class="text-3xl font-extrabold ${info.cls} mt-1">\uD83D\uDEA2 ${info.label}</div>
+      ${when ? `<div class="text-xs text-gray-400 mt-1">Updated ${when}</div>` : ''}
+    `;
+  } catch (e) {
+    el.innerHTML = '<p class="text-sm text-gray-500">Ferry location unavailable.</p>';
+  }
+}
+
 // ---------- INIT ----------
 document.addEventListener('DOMContentLoaded', () => {
   loadTides();
   loadMarine();
+  loadBoatStatus();
+  setInterval(loadBoatStatus, 45 * 1000); // refresh location every 45s
 });
