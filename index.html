@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Whatcom Chief Ferry - Live Webcams, Schedule & Weather</title>
+
+    <!-- SEO -->
+    <meta name="description" content="Live webcams, real-time weather, and transit status for the Whatcom Chief ferry between Gooseberry Point and Lummi Island, WA. Check the line before you leave.">
+    <link rel="canonical" href="https://ferry.whatcomchief.com/">
+
+    <!-- Open Graph / Facebook / iMessage -->
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://ferry.whatcomchief.com/">
+    <meta property="og:title" content="Whatcom Chief Ferry - Live Webcams & Schedule">
+    <meta property="og:description" content="Live webcams and real-time conditions for the Whatcom Chief ferry to Lummi Island, WA.">
+    <meta property="og:image" content="https://ferry.whatcomchief.com/og-image.jpg">
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Whatcom Chief Ferry - Live Webcams & Schedule">
+    <meta name="twitter:description" content="Live webcams and real-time conditions for the Whatcom Chief ferry to Lummi Island, WA.">
+    <meta name="twitter:image" content="https://ferry.whatcomchief.com/og-image.jpg">
+
+    <!-- PWA -->
+    <link rel="manifest" href="/manifest.json">
+    <meta name="theme-color" content="#1e3a8a">
+    <link rel="apple-touch-icon" href="/lummi-island-logo.png">
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script defer src="app.js?v=1"></script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(()=>{}));
+      }
+    </script>
+    <style>
+        /* Custom styles for logo containers to ensure uniform height/padding while maintaining aspect ratio */
+        .logo-container {
+            height: 120px; /* Fixed height for the container */
+            padding: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* Style for the logos to prevent them from stretching excessively */
+        .logo-container img {
+            max-height: 100%;
+            max-width: 100%;
+            width: auto;
+            object-fit: contain;
+        }
+        
+        /* Font setup */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f7f7;
+        }
+
+        /* Aspect Ratio for Webcams (16:9) - Critical for responsive video embeds */
+        .aspect-16-9 {
+            position: relative;
+            width: 100%;
+            padding-top: 56.25%; /* 9 / 16 * 100 = 56.25% */
+        }
+        .aspect-16-9 > * {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Custom map Styles for the new section */
+        #closure-map {
+            height: 450px; 
+            width: 100%; 
+            border-radius: 0.5rem;
+        }
+    </style>
+    
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-ZWH5F6PGF0"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      gtag('js', new Date());
+
+      // GA4 Measurement ID for whatcomchief.com
+      gtag('config', 'G-ZWH5F6PGF0');
+    </script>
+
+</head>
+<body>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'chief-blue': '#1e3a8a', /* A deep, nautical blue */
+                        'chief-gold': '#f59e0b', /* A visible accent color */
+                        'alert-red': '#dc2626',   /* For Flood Alerts */
+                        'safe-green': '#16a34a'   /* For Safe Status */
+                    }
+                }
+            }
+        }
+
+        const WEATHER_API_URL = 'https://api.weather.gov';
+        // Coordinates for Bellingham, WA for Weather Data
+        const LAT = 48.7470; 
+        const LON = -122.4900;
+        
+        // NWS API requires a User-Agent header (also good practice for other APIs)
+        const NWS_HEADERS = { 
+            'User-Agent': 'WhatcomChiefFerryLineWebsite/v1.0 (https://ferry.whatcomchief.com/, senior-engineer@example.com)'
+        };
+
+        // --- GA4 TRACKING FUNCTION ---
+        function trackSponsorClick(sponsorName, linkUrl) {
+            console.log(`GA4 Event: sponsor_click - Sponsor: ${sponsorName}, URL: ${linkUrl}`);
+            if (typeof gtag === 'function') {
+                gtag('event', 'sponsor_click', {
+                    'event_category': 'sponsorship',
+                    'event_label': sponsorName,
+                    'sponsor_name': sponsorName,
+                    'link_url': linkUrl
+                });
+            } else {
+                console.warn("GA4 gtag function not found. Event will not be logged.");
+            }
+            return true;
+        }
+
+        // --- GA4 CTA CLICK (green buttons under camera feeds) ---
+        function trackCtaClick(ctaName, linkUrl) {
+            if (typeof gtag === 'function') {
+                gtag('event', 'cta_click', {
+                    'event_category': 'cta',
+                    'event_label': ctaName,
+                    'cta_name': ctaName,
+                    'link_url': linkUrl
+                });
+            }
+            return true;
+        }
+
+        // --- GA4 CAMERA VIEW (fires once when each camera scrolls into view) ---
+        document.addEventListener('DOMContentLoaded', function () {
+            const cams = document.querySelectorAll('iframe[data-camera]');
+            if (!('IntersectionObserver' in window) || cams.length === 0) return;
+            const seen = new WeakSet();
+            const io = new IntersectionObserver(function (entries) {
+                entries.forEach(function (e) {
+                    if (e.isIntersecting && !seen.has(e.target)) {
+                        seen.add(e.target);
+                        const name = e.target.getAttribute('data-camera');
+                        if (typeof gtag === 'function') {
+                            gtag('event', 'camera_view', {
+                                'event_category': 'camera',
+                                'event_label': name,
+                                'camera_name': name
+                            });
+                        }
+                        io.unobserve(e.target);
+                    }
+                });
+            }, { threshold: 0.5 });
+            cams.forEach(function (c) { io.observe(c); });
+        });
+
+        // --- GA4 PWA INSTALL TRACKING ---
+        window.addEventListener('beforeinstallprompt', function () {
+            if (typeof gtag === 'function') {
+                gtag('event', 'pwa_install_prompt_shown', { 'event_category': 'pwa' });
+            }
+        });
+        window.addEventListener('appinstalled', function () {
+            if (typeof gtag === 'function') {
+                gtag('event', 'pwa_installed', { 'event_category': 'pwa' });
+            }
+        });
+        if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) {
+            // Visit from an installed PWA
+            window.addEventListener('load', function () {
+                if (typeof gtag === 'function') {
+                    gtag('event', 'pwa_launch', { 'event_category': 'pwa' });
+                }
+            });
+        }
+
+        /**
+         * Fetches a URL with exponential backoff for resilience against transient errors.
+         */
+        async function fetchWithRetry(url, retries = 3) {
+            for (let i = 0; i < retries; i++) {
+                try {
+                    const headers = url.startsWith(WEATHER_API_URL) ? NWS_HEADERS : {};
+                    const response = await fetch(url, { headers });
+                    if (response.ok) {
+                        return response;
+                    }
+                    throw new Error(`HTTP Error: ${response.status}`);
+                } catch (error) {
+                    console.error(`Fetch attempt ${i + 1} failed for ${url}:`, error.message);
+                    if (i === retries - 1) throw new Error(`Failed to fetch data after ${retries} attempts from ${url}.`);
+                    const delay = Math.pow(2, i) * 1000;
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                }
+            }
+        }
+
+        /**
+         * Fetches and displays the current weather forecast for Lummi Island.
+         */
+        async function getWeather() {
+            const weatherDataEl = document.getElementById('weather-data');
+            
+            try {
+                const pointsUrl = `${WEATHER_API_URL}/points/${LAT},${LON}`;
+                const pointsResponse = await fetchWithRetry(pointsUrl);
+                const pointsData = await pointsResponse.json();
+
+                if (!pointsData.properties || !pointsData.properties.forecast) {
+                    throw new Error("Could not find forecast URL in API response.");
+                }
+
+                const forecastUrl = pointsData.properties.forecast;
+                const forecastResponse = await fetchWithRetry(forecastUrl);
+                const forecastData = await forecastResponse.json();
+
+                if (!forecastData.properties || !forecastData.properties.periods || forecastData.properties.periods.length === 0) {
+                    throw new Error("Forecast data is empty or malformed.");
+                }
+
+                const current = forecastData.properties.periods[0];
+                const nextDay = forecastData.properties.periods[1];
+                const windSpeed = current.windSpeed.replace(/\.\d+/g, '');
+                const now = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+
+                weatherDataEl.innerHTML = `
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 text-left">
+                        <div class="bg-chief-gold/10 p-4 rounded-lg shadow-md border-l-4 border-chief-gold lg:col-span-1">
+                            <h3 class="text-xl font-bold text-chief-gold mb-2">Current Conditions</h3>
+                            <p class="text-4xl font-extrabold text-white">${current.temperature}°F</p>
+                            <p class="text-lg font-medium mt-1">${current.name} - ${current.shortForecast}</p>
+                            <div class="mt-3 text-sm">
+                                <p>Wind: ${current.windDirection} at ${windSpeed}</p>
+                            </div>
+                        </div>
+                        <div class="bg-chief-gold/10 p-4 rounded-lg shadow-md border-l-4 border-chief-gold lg:col-span-2">
+                            <h3 class="text-xl font-bold text-chief-gold mb-2">${current.name} Forecast</h3>
+                            <p class="text-base leading-relaxed">${current.detailedForecast}</p>
+                            ${nextDay ? `
+                            <h3 class="text-xl font-bold text-chief-gold mt-4 mb-2">${nextDay.name} Preview</h3>
+                            <p class="text-base font-medium">Temp: ${nextDay.temperature}°F | Conditions: ${nextDay.shortForecast}</p>
+                            ` : ''}
+                        </div>
+                    </div>
+                    <p class="text-xs text-gray-300 mt-4">Last Updated: ${now} | Data courtesy of the National Weather Service (NWS)</p>
+                `;
+
+            } catch (error) {
+                console.error("Weather data fetch error:", error);
+                weatherDataEl.innerHTML = `
+                    <div class="bg-red-900/50 p-4 rounded-lg">
+                        <p class="text-lg font-bold text-red-300">Weather Unavailable</p>
+                        <p class="text-sm text-red-200">Could not retrieve current weather data. Please try refreshing.</p>
+                    </div>
+                `;
+            }
+        }
+
+        // Initialize API fetches when the document loads
+        document.addEventListener('DOMContentLoaded', () => {
+            getWeather();
+        });
+
+    </script>
+    
+    <!-- <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDuTuOyxDyytAMShTClJxb0Pz2JSh8GWxU&callback=initMap&v=weekly" async defer></script> -->
+
+    <div class="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8">
+
+        <header class="text-center py-10 mb-8 bg-chief-blue rounded-xl shadow-lg">
+            <h1 class="text-4xl sm:text-5xl font-extrabold text-white">
+                Whatcom Chief Ferry Line
+            </h1>
+            <p class="mt-2 text-chief-gold text-lg sm:text-xl">
+                Real-Time Webcams and Schedule
+            </p>
+            <nav class="mt-4 text-sm">
+                <a href="visit.html" class="text-blue-200 hover:text-white underline">First time? Visiting Lummi Island →</a>
+            </nav>
+        </header>
+
+        
+        <section class="mb-12">
+            <h2 class="text-3xl font-bold text-center text-chief-blue mb-6">
+                Live Webcam Feeds
+            </h2>
+            
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                
+                <div class="bg-white rounded-xl shadow-lg overflow-hidden border border-chief-blue/20">
+                    <h3 class="text-xl font-semibold text-chief-blue p-4 border-b border-chief-blue/10">The Ferry Line North</h3>
+                    <div class="aspect-16-9 bg-gray-800">
+                        <iframe 
+                            id="cam-ferrylinenorth" data-camera="Ferry Line North" src="https://g1.ipcamlive.com/player/player.php?alias=ferrylinenorth&autoplay=1" 
+                            title="Live view of The Ferry Line North" 
+                            frameborder="0" 
+                            allow="autoplay; encrypted-media; gyroscope; picture-in-picture" 
+                            allowfullscreen 
+                            class="w-full h-full"
+                            loading="lazy">
+                        </iframe>
+                    </div>
+                    <div class="p-3 text-sm text-gray-600 bg-gray-50 flex flex-col gap-3">
+                        Real-time view of the ferry line, helpful for gauging line length and current boarding.
+                        
+                        <div class="bg-white p-2 rounded-lg shadow-md max-w-xs mx-auto text-center border border-gray-200">
+                            <p class="text-sm font-semibold text-gray-700 mb-2">Discover Your Lummi Island Home!</p>
+                            <a href="https://www.lummiislandrealty.com/listing-frame" target="_blank" rel="noopener noreferrer"
+                               class="inline-block px-4 py-2 bg-green-600 text-white text-xs font-bold rounded-md hover:bg-green-700 transition duration-300 ease-in-out shadow-lg"
+                               data-cta="Lummi Listings (Ferry Line North)"
+                               onclick="trackCtaClick('Lummi Listings (Ferry Line North)', 'https://www.lummiislandrealty.com/listing-frame');"
+                               aria-label="View Lummi Listings on Lummi Island Realty">
+                                View Lummi Listings
+                            </a>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-xl shadow-lg overflow-hidden border border-chief-blue/20">
+                    <h3 class="text-xl font-semibold text-chief-blue p-4 border-b border-chief-blue/10">The Double Cam South</h3>
+                    <div class="aspect-16-9 bg-gray-800">
+                        <iframe 
+                            id="cam-doublecamsouth" data-camera="Double Cam South" src="https://g1.ipcamlive.com/player/player.php?alias=ferryline&autoplay=1" 
+                            title="Live view of The Double Cam South" 
+                            frameborder="0" 
+                            allow="autoplay; encrypted-media; gyroscope; picture-in-picture" 
+                            allowfullscreen 
+                            class="w-full h-full"
+                            loading="lazy">
+                        </iframe>
+                    </div>
+                    <div class="p-3 text-sm text-gray-600 bg-gray-50 flex flex-col gap-3">
+                        If you see cars in line, you ain't getting on the next ferry.
+                        
+                        <div class="bg-white p-2 rounded-lg shadow-md max-w-xs mx-auto text-center border border-gray-200">
+                            <p class="text-sm font-semibold text-gray-700 mb-2"> Reefnetter Seafood 360-296-4547 to order</p>
+                            <a href="https://legoebayreefnetter.com/" target="_blank" rel="noopener noreferrer"
+                               class="inline-block px-4 py-2 bg-green-600 text-white text-xs font-bold rounded-md hover:bg-green-700 transition duration-300 ease-in-out shadow-lg"
+                               data-cta="Reefnetter Menu (Double Cam South)"
+                               onclick="trackCtaClick('Reefnetter Menu (Double Cam South)', 'https://legoebayreefnetter.com/');"
+                               aria-label="View Menu and Hours for Legoe Bay Reefnetter">
+                                View Menu and Hours
+                            </a>
+                        </div>
+                    </div>
+                </div>
+<div class="bg-white rounded-xl shadow-lg overflow-hidden border border-chief-blue/20">
+    <div class="flex justify-between items-center p-4 border-b border-chief-blue/10">
+        <h3 class="text-xl font-semibold text-chief-blue">Ferry Dock Lummi Island</h3>
+        <button 
+            onclick="toggleZoom('dock-iframe')" 
+            class="text-xs font-bold px-3 py-1 bg-chief-blue text-white rounded hover:bg-chief-gold transition duration-200 shadow-sm uppercase tracking-tighter">
+            Toggle Wide View
+        </button>
+    </div>
+    
+    <div class="aspect-16-9 bg-gray-800 overflow-hidden relative">
+        <iframe 
+            id="dock-iframe" data-camera="Ferry Dock Lummi"
+            src="https://g1.ipcamlive.com/player/player.php?alias=ferrydock&autoplay=1" 
+            title="Live view from the Ferry Dock Lummi Island" 
+            frameborder="0" 
+            allow="autoplay; encrypted-media; gyroscope; picture-in-picture" 
+            allowfullscreen 
+            loading="lazy"
+            class="absolute w-full h-full scale-[130%] -top-[15%] left-0 transition-transform duration-500 ease-in-out">
+        </iframe>
+    </div>
+    
+    <div class="p-3 text-sm text-gray-600 bg-gray-50 flex flex-col gap-3">
+        Real-time view of the ferry dock at Lummi Island. Click "Toggle Wide View" to see the full 180° panoramic span.
+        
+        <div class="bg-white p-2 rounded-lg shadow-md max-w-xs mx-auto text-center border border-gray-200">
+            <p class="text-sm font-semibold text-gray-700 mb-2">Find Your Lummi Island Getaway with Stay & Sea!</p>
+            <a href="https://stay-sea.hosted.ownerrez.com/" target="_blank" rel="noopener noreferrer"
+               class="inline-block px-4 py-2 bg-green-600 text-white text-xs font-bold rounded-md hover:bg-green-700 transition duration-300 ease-in-out shadow-lg"
+                               data-cta="Stay & Sea Rental (Ferry Dock Lummi)"
+                               onclick="trackCtaClick('Stay & Sea Rental (Ferry Dock Lummi)', 'https://stay-sea.hosted.ownerrez.com/');"
+               aria-label="Book a Rental with Stay & Sea">
+                Book a Rental
+            </a>
+        </div>
+    </div>
+</div>
+
+<script>
+    function toggleZoom(id) {
+        const iframe = document.getElementById(id);
+        // Toggle the Tailwind scale and top classes
+        let mode;
+        if (iframe.classList.contains('scale-[130%]')) {
+            iframe.classList.remove('scale-[130%]', '-top-[15%]');
+            iframe.classList.add('scale-100', 'top-0');
+            mode = 'wide';
+        } else {
+            iframe.classList.remove('scale-100', 'top-0');
+            iframe.classList.add('scale-[130%]', '-top-[15%]');
+            mode = 'cropped';
+        }
+        if (typeof gtag === 'function') {
+            gtag('event', 'camera_toggle_view', {
+                'event_category': 'camera',
+                'camera_name': iframe.getAttribute('data-camera') || id,
+                'view_mode': mode
+            });
+        }
+    }
+</script>                
+                <div class="bg-white rounded-xl shadow-lg overflow-hidden border border-chief-blue/20">
+                    <h3 class="text-xl font-semibold text-chief-blue p-4 border-b border-chief-blue/10">Ferry Dock Gooseberry</h3>
+                    <div class="aspect-16-9 bg-gray-800">
+                        <iframe 
+                            id="cam-gooseberry" data-camera="Ferry Dock Gooseberry" src="https://g1.ipcamlive.com/player/player.php?alias=gooseberrypoint&autoplay=1" 
+                            title="Live view of the Ferry Dock Gooseberry" 
+                            frameborder="0" 
+                            allow="autoplay; encrypted-media; gyroscope; picture-in-picture" 
+                            allowfullscreen 
+                            class="w-full h-full"
+                            loading="lazy">
+                        </iframe>
+                    </div>
+                    <div class="p-3 text-sm text-gray-600 bg-gray-50 flex flex-col gap-3">
+                        Vehicle queue waiting to board the Whatcom Chief on the mainland side.
+                        
+                        <div class="bg-white p-2 rounded-lg shadow-md max-w-xs mx-auto text-center border border-gray-200">
+                            <p class="text-sm font-bold text-gray-700 mb-1">Lummi Bay Market @ Fisherman's Cove</p>
+                            <p class="text-xs text-gray-600 mb-1">2570 Lummi View Dr, Bellingham</p>
+                            <p class="text-xs text-gray-600 mb-1">(360) 758-2448</p>
+                            <p class="text-xs text-gray-600 mb-2">Open Daily: 6 AM - 9 PM</p>
+                            <a href="https://lcc-lummi.com/cove" target="_blank" rel="noopener noreferrer"
+                               class="inline-block px-4 py-2 bg-green-600 text-white text-xs font-bold rounded-md hover:bg-green-700 transition duration-300 ease-in-out shadow-lg"
+                               data-cta="Fishermans Cove (Ferry Dock Gooseberry)"
+                               onclick="trackCtaClick(&quot;Fishermans Cove (Ferry Dock Gooseberry)&quot;, &quot;https://lcc-lummi.com/cove&quot;);"
+                               aria-label="Visit Fisherman's Cove website for Lummi Bay Market">
+                                Fisherman's Cove
+                            </a>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </section>
+
+
+        <section class="py-8 bg-white rounded-xl shadow-lg border border-gray-100 mb-12">
+            <h2 class="text-3xl font-bold text-center text-chief-blue mb-8">
+                Proud Supporters of the Whatcom Chief Ferry Cameras
+            </h2>
+            
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 px-4 sm:px-8">
+                
+                <div class="bg-gray-50 border border-gray-200 rounded-lg overflow-hidden transition duration-300 hover:shadow-xl hover:scale-[1.02]">
+                    <a href="https://lcc-lummi.com/cove" target="_blank" rel="noopener noreferrer" 
+                       class="logo-container flex items-center justify-center group" 
+                       aria-label="Visit Lummi Bay Market website"
+                       onclick="trackSponsorClick('Lummi Bay Market', 'https://lcc-lummi.com/cove');">
+                        <img src="LummiBayLogo-Market.png" 
+                             alt="Lummi Bay Market Logo" 
+                             class="opacity-100 transition duration-300" 
+                             onerror="this.src='https://placehold.co/200x80/cccccc/333333?text=Logo+Error';"
+                             loading="lazy">
+                    </a>
+                </div>
+
+                <div class="bg-gray-50 border border-gray-200 rounded-lg overflow-hidden transition duration-300 hover:shadow-xl hover:scale-[1.02]">
+                    <a href="https://www.stayandseavacations.com/" target="_blank" rel="noopener noreferrer" 
+                       class="logo-container flex items-center justify-center group" 
+                       aria-label="Visit Stay & Sea Rentals website"
+                       onclick="trackSponsorClick('Stay & Sea Rentals', 'https://www.stayandseavacations.com/');">
+                        <img src="StaySeaclear.png" 
+                             alt="Stay & Sea Rentals Logo" 
+                             class="opacity-100 transition duration-300" 
+                             onerror="this.src='https://placehold.co/200x80/cccccc/333333?text=Logo+Error';"
+                             loading="lazy">
+                    </a>
+                </div>
+
+                <div class="bg-gray-50 border border-gray-200 rounded-lg overflow-hidden transition duration-300 hover:shadow-xl hover:scale-[1.02]">
+                    <a href="https://lummiislandrealty.com" target="_blank" rel="noopener noreferrer" 
+                       class="logo-container flex items-center justify-center group" 
+                       aria-label="Visit Lummi Island Realty website"
+                       onclick="trackSponsorClick('Lummi Island Realty', 'https://lummiislandrealty.com');">
+                        <img src="lummi-island-r.png" 
+                             alt="Lummi Island Realty LLC Logo" 
+                             class="opacity-80 group-hover:opacity-100 transition duration-300" 
+                             onerror="this.src='https://placehold.co/200x80/cccccc/333333?text=Logo+Error';"
+                             loading="lazy">
+                    </a>
+                </div>
+
+                <div class="bg-gray-50 border border-gray-200 rounded-lg overflow-hidden transition duration-300 hover:shadow-xl hover:scale-[1.02]">
+                    <a href="https://beachstorecafe.com/" target="_blank" rel="noopener noreferrer" 
+                       class="logo-container flex items-center justify-center group" 
+                       aria-label="Visit Beach Store Cafe website"
+                       onclick="trackSponsorClick('Beach Store Cafe', 'https://beachstorecafe.com/');">
+                        <img src="BSC-White-Grad_small.jpg" 
+                             alt="Beach Store Cafe Logo" 
+                             class="opacity-100 transition duration-300" 
+                             onerror="this.src='https://placehold.co/200x80/cccccc/333333?text=Logo+Error';"
+                             loading="lazy">
+                    </a>
+                </div>
+                
+                <div class="bg-gray-50 border border-gray-200 rounded-lg overflow-hidden transition duration-300 hover:shadow-xl hover:scale-[1.02]">
+                    <a href="https://legoebayreefnetter.com/" target="_blank" rel="noopener noreferrer" 
+                       class="logo-container flex items-center justify-center group" 
+                       aria-label="Visit Legoe Bay Reefnetter website"
+                       onclick="trackSponsorClick('Legoe Bay Reefnetter', 'https://legoebayreefnetter.com/');">
+                        <img src="LegoeBayReefnetterFoodTruck.png" 
+                             alt="Legoe Bay Reefnetter Logo" 
+                             class="opacity-100 transition duration-300" 
+                             onerror="this.src='https://placehold.co/200x80/cccccc/333333?text=Logo+Error';"
+                             loading="lazy">
+                    </a>
+                </div>
+
+                <div class="bg-gray-50 border border-gray-200 rounded-lg overflow-hidden transition duration-300 hover:shadow-xl hover:scale-[1.02]">
+                    <a href="https://www.yelp.com/biz/ghost-kitchen-lummi-island" target="_blank" rel="noopener noreferrer" 
+                       class="logo-container flex items-center justify-center group" 
+                       aria-label="Visit Ghost Kitchen Lummi Island Yelp page"
+                       onclick="trackSponsorClick('Ghost Kitchen', 'https://www.yelp.com/biz/ghost-kitchen-lummi-island');">
+                        <img src="GhostKitchen.png" 
+                             alt="Ghost Kitchen Lummi Island Logo" 
+                             class="opacity-100 transition duration-300" 
+                             onerror="this.src='https://placehold.co/200x80/cccccc/333333?text=Logo+Error';"
+                             loading="lazy">
+                    </a>
+                </div>
+
+                <div class="bg-gray-50 border border-gray-200 rounded-lg overflow-hidden transition duration-300 hover:shadow-xl hover:scale-[1.02]">
+                    <a href="https://www.islandergeneralstore.com/" target="_blank" rel="noopener noreferrer" 
+                       class="logo-container flex items-center justify-center group" 
+                       aria-label="Visit The Galley website"
+                       onclick="trackSponsorClick('The Galley', 'https://www.islandergeneralstore.com/');">
+                        <img src="TheGalley.jpg" 
+                             alt="The Galley Logo" 
+                             class="opacity-100 transition duration-300" 
+                             onerror="this.src='https://placehold.co/200x80/cccccc/333333?text=Logo+Error';"
+                             loading="lazy">
+                    </a>
+                </div>
+
+                <div class="bg-gray-50 border border-gray-200 rounded-lg overflow-hidden transition duration-300 hover:shadow-xl hover:scale-[1.02]">
+                    <a href="http://www.fullbloomfarm.com/" target="_blank" rel="noopener noreferrer" 
+                       class="logo-container flex items-center justify-center group" 
+                       aria-label="Visit Full Bloom Farm website"
+                       onclick="trackSponsorClick('Full Bloom Farm', 'http://www.fullbloomfarm.com/');">
+                        <img src="FullBloomFarm.svg" 
+                             alt="Full Bloom Farm Logo" 
+                             class="opacity-100 transition duration-300" 
+                             onerror="this.src='https://placehold.co/200x80/cccccc/333333?text=Logo+Error';"
+                             loading="lazy">
+                    </a>
+                </div>
+
+            </div>
+            
+            <p class="text-center mt-8 text-sm text-gray-500">
+                Interested in supporting the Whatcom Chief? <a href="#" class="text-chief-blue hover:text-chief-gold font-medium transition duration-300">Contact us about sponsorship</a>.
+            </p>
+        </section>
+
+        <section id="ferry-schedule" class="mb-12 p-6 bg-white rounded-xl shadow-md">
+            <h2 class="text-3xl font-bold text-center text-chief-blue mb-6">
+                Current Ferry Schedule
+            </h2>
+            <div class="text-center max-w-4xl mx-auto">
+                <img src="Fschedule2020SM.jpg" 
+                     alt="Lummi Island Ferry Schedule showing times for Lummi Island and Gooseberry Point" 
+                     class="w-full h-auto rounded-lg shadow-xl border border-gray-200"
+                     loading="lazy">
+                <p class="text-xs text-gray-500 mt-4">
+                    Schedule effective October 26, 2020. Please confirm all details with Whatcom County Ferry Division.
+                </p>
+            </div>
+        </section>
+        
+        <section id="weather-section" class="mb-12 p-6 bg-chief-blue text-white rounded-xl shadow-lg">
+            <h2 class="text-3xl font-bold text-center mb-6 border-b border-chief-gold/50 pb-3">
+                Local Weather for Lummi Island, WA USA
+            </h2>
+            <div id="weather-data" class="text-center">
+                <p class="text-lg">Fetching current weather data...</p>
+                </div>
+        </section>
+
+        <!-- TIDES + MARINE FORECAST -->
+        <section class="mb-12 grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div id="tides-widget" class="bg-white rounded-xl shadow-md p-5 border border-chief-blue/20">
+                <p class="text-sm text-gray-500">Loading tide data…</p>
+            </div>
+            <div id="marine-widget" class="bg-white rounded-xl shadow-md p-5 border border-chief-blue/20">
+                <p class="text-sm text-gray-500">Loading marine forecast…</p>
+            </div>
+        </section>
+
+
+        <footer class="mt-10 pt-6 border-t border-gray-300 text-center text-gray-500 text-sm">
+            &copy; 2026 Whatcom Chief Ferry Line. All Rights Reserved.
+        </footer>
+        
+    </div>
+</body>
+</html>
