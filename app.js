@@ -141,6 +141,7 @@ async function loadBoatStatus() {
 document.addEventListener('DOMContentLoaded', () => {
   loadTides();
   loadMarine();
-  loadBoatStatus();
-  setInterval(loadBoatStatus, 45 * 1000); // refresh location every 45s
+  // Ferry Location pill hidden 2026-07-09 (ferry_live_location.py retired) — re-enable when rebuilt
+  // loadBoatStatus();
+  // setInterval(loadBoatStatus, 45 * 1000); // refresh location every 45s
 });
