@@ -2,7 +2,7 @@
  * Caches the shell so the app loads instantly and works briefly offline.
  * Network-first for live data (webcams, weather, schedule, tides).
  */
-const VERSION = 'wcf-v1';
+const VERSION = 'wcf-v2';
 const SHELL = [
   '/',
   '/index.html',
